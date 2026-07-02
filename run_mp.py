@@ -120,7 +120,7 @@ class ArmProcess:
     def _inference(self, x, y, z, qx, qy, qz, qw):
         raw    = run_inference(self._model, build_input(x, y, z, qx, qy, qz, qw))
         result = decode_output(raw, self._meta.get("output_columns", []))
-        print(f"[{self.label}] {result}")
+        print(f"\n[{self.label}]\nJoint names: {result["joint_names"]}\nAngles (rad): {result["angles_rad"]}\nAngles(deg): {result["angles_deg"]}\n")
         return result["angles_rad"]
 
     @staticmethod
