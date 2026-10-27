@@ -22,9 +22,11 @@ import sys
 import numpy as np
 import pybullet as p
 import pybullet_data
+from scipy.spatial.transform import Rotation as R
 
 from ik_inference import load_model_and_metadata, run_inference, decode_output, build_input
 
+TEST_JOINTS = [32.0, 30.0, 0.0, 60.0, 20.0, -16.0, 52.0]
 TEST_POS = [0.3947, -0.3578, 0.7095]
 TEST_EULER = [0.07, -0.55,  2.56]
 
@@ -325,10 +327,16 @@ class ArmProcess:
         pos  = state[4]   # (x, y, z)
         quat = state[5]   # (x, y, z, w)
         euler = p.getEulerFromQuaternion(quat)   # (roll, pitch, yaw) in radianti
+        quat2 = p.getQuaternionFromEuler(euler)
+        # eulerScipy = R.from_quat(quat).as_euler("XYZ")
+        # print(f"EULERI SCIPY: {eulerScipy}\nEULERI PYBULLET: {euler}")
+        quatScipy = R.from_euler("xyz", euler).as_quat() #uguale a p.getQuaternionFromEuler(euler)
+        print(f"\nQUAT SCIPY: {quatScipy}\nQUAT PYBULLET: {quat}")
         print(f"[EE POS]   x={pos[0]:.4f}  y={pos[1]:.4f}  z={pos[2]:.4f}")
         print(f"[EE QUAT]  x={quat[0]:.4f}  y={quat[1]:.4f}  z={quat[2]:.4f}  w={quat[3]:.4f}")
         print(f"[EE EULER DEG] r={math.degrees(euler[0]):.2f}°  p={math.degrees(euler[1]):.2f}°  y={math.degrees(euler[2]):.2f}°")
-        print(f"[EE EULER RAD] r={euler[0]:.2f}-r  p={euler[1]:.2f}-r  y={euler[2]:.2f}-r")
+        print(f"[EE EULER RAD] {euler[0]:.2f}-r  {euler[1]:.2f}-r  {euler[2]:.2f}-r")
+        return pos, quat, euler
 
     # ---- entry point (lanciato in processo separato) --------------------
 
@@ -363,6 +371,16 @@ class ArmProcess:
 
             slider_keys = ["eulerX", "eulerY", "eulerZ", "posX", "posY", "posZ"]
 
+            lower_limits = []
+            upper_limits = []
+            joint_ranges = []
+
+            for j in self.cfg["arm_joints"]:
+                info = p.getJointInfo(self._robot, j)
+                lower_limits.append(info[8])
+                upper_limits.append(info[9])
+                joint_ranges.append(info[9] - info[8])
+
             while True:
                 curr = self._read_params()
 
@@ -383,9 +401,34 @@ class ArmProcess:
                     self._run_ik(pos, quat)
 
                 if applydefault_triggered:
-                    self._run_ik(TEST_POS, p.getQuaternionFromEuler(TEST_EULER))
+                    print(f"APPLICO ANGOLI AI GIUNTI {TEST_JOINTS}")
+                    for joint_idx, val in zip(self.cfg["arm_joints"], TEST_JOINTS): #FK
+                        p.resetJointState(self._robot, joint_idx, math.radians(float(val)))
                     p.stepSimulation()
-                    self._get_ee_state()
+                    print("CALCOLO POSA DELL'END EFFECTOR")
+                    c_pos, c_quat, c_eul = self._get_ee_state()
+                    # ik_angles = p.calculateInverseKinematics(
+                    #     bodyUniqueId=self._robot,
+                    #     endEffectorLinkIndex=self.cfg["ee_link_index"],
+                    #     targetPosition=c_pos,
+                    #     targetOrientation=c_quat,
+                    #     lowerLimits=lower_limits,
+                    #     upperLimits=upper_limits,
+                    #     jointRanges=joint_ranges,
+                    #     restPoses=self.cfg["rest_pose"],
+                    #     maxNumIterations=200,
+                    #     residualThreshold=1e-5
+                    # )
+                    print("\n\nRUNNO MODELLO IK CON IL QUATERNIONE DELLA POSA DELL'EE")
+                    self._run_ik(c_pos, c_quat)
+                    p.stepSimulation()
+                    pos2, quat2, eul2 = self._get_ee_state()
+                    print(f"\nPOSA RISULTANTE DAI QUATERNIONI: {pos2}, {quat2}, {eul2}")
+                    print("\n\nORA RUNNO MODELLO IK CON EULERI EQUIVALENTI")
+                    self._run_ik(c_pos, p.getQuaternionFromEuler(c_eul))
+                    p.stepSimulation()
+                    pos2, quat2, eul2 = self._get_ee_state()
+                    print(f"\nRISULTATO EULERI: {pos2}, {quat2}, {eul2}")
 
                 self._last_vals = curr
                 p.stepSimulation()
